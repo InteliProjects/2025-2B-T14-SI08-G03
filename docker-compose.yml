@@ -1,0 +1,159 @@
+version: '3.8'
+
+services:
+  # Serviço de API
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dataapp-api
+    command: poetry run dataapp-api
+    ports:
+      - "8000:8000"
+    environment:
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=dataapp
+      - DB_USER=dataapp_user
+      - DB_PASSWORD=dataapp_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_SECURE=false
+    depends_on:
+      - postgres
+      - redis
+      - minio
+    volumes:
+      - ./dataapp:/app/dataapp
+    networks:
+      - dataapp-network
+    restart: unless-stopped
+
+  # Serviço de Worker
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dataapp-worker
+    command: poetry run dataapp-worker
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=dataapp
+      - DB_USER=dataapp_user
+      - DB_PASSWORD=dataapp_password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_SECURE=false
+      - WORKER_ENABLED=true
+      - WORKER_INTERVAL_SECONDS=60
+    depends_on:
+      - postgres
+      - redis
+      - minio
+    volumes:
+      - ./dataapp:/app/dataapp
+    networks:
+      - dataapp-network
+    restart: unless-stopped
+
+  # Serviço para testes ETL com cobertura
+  etl-tests:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dataapp-etl-tests
+    command: poetry run pytest --cov=src/etl_utils --cov-report=term-missing --cov-report=html tests/
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - .:/app
+      - /app/.pytest_cache
+      - /app/.coverage
+      - /app/htmlcov
+    networks:
+      - dataapp-network
+    profiles:
+      - test
+
+  # Banco de dados PostgreSQL
+  postgres:
+    image: postgres:15-alpine
+    container_name: dataapp-postgres
+    environment:
+      - POSTGRES_DB=dataapp
+      - POSTGRES_USER=dataapp_user
+      - POSTGRES_PASSWORD=dataapp_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - dataapp-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dataapp_user -d dataapp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis para cache e filas
+  redis:
+    image: redis:7-alpine
+    container_name: dataapp-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - dataapp-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MinIO para armazenamento de objetos
+  minio:
+    image: minio/minio:latest
+    container_name: dataapp-minio
+    command: server /data --console-address ":9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - dataapp-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
+
+networks:
+  dataapp-network:
+    driver: bridge
+

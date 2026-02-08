@@ -1,0 +1,113 @@
+version: '3.8'
+
+services:
+  airflow-webserver:
+    build: .
+    container_name: airflow-webserver
+    command: webserver
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./config:/opt/airflow/config
+      - ./connectors:/opt/airflow/connectors
+      - ./layers:/opt/airflow/layers
+      - ./utils:/opt/airflow/utils
+      - ./tests:/opt/airflow/tests
+      - ./temp_processing:/opt/airflow/temp_processing
+      - ./logs:/opt/airflow/logs
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres/airflow
+      - MINIO_ACCESS_KEY=your_access_key
+      - MINIO_SECRET_KEY=your_secret_key
+      - CLICKHOUSE_PORT=8123
+      - PYTHONPATH=/opt/airflow
+  airflow-scheduler:
+    build: .
+    container_name: airflow-scheduler
+    command: scheduler
+    depends_on:
+      - airflow-webserver
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./config:/opt/airflow/config
+      - ./connectors:/opt/airflow/connectors
+      - ./layers:/opt/airflow/layers
+      - ./utils:/opt/airflow/utils
+      - ./tests:/opt/airflow/tests
+      - ./temp_processing:/opt/airflow/temp_processing
+      - ./logs:/opt/airflow/logs
+    environment:
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:airflow@postgres/airflow
+      - MINIO_ACCESS_KEY=your_access_key
+      - MINIO_SECRET_KEY=your_secret_key
+      - CLICKHOUSE_PORT=8123
+      - PYTHONPATH=/opt/airflow
+
+  postgres:
+    image: postgres:13
+    container_name: postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+
+  minio:
+    image: minio/minio
+    container_name: minio
+    command: server /data
+    ports:
+      - "9000:9000"
+    environment:
+      MINIO_ACCESS_KEY: your_access_key
+      MINIO_SECRET_KEY: your_secret_key
+    volumes:
+      - minio_data:/data
+
+  clickhouse:
+    image: yandex/clickhouse-server:latest
+    container_name: clickhouse
+    ports:
+      - "8123:8123"
+      - "9001:9000"
+
+  telemetry-api:
+    build: ./telemetry
+    container_name: telemetry-api
+    command: python metrics_api.py
+    ports:
+      - "5000:5000"
+    environment:
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=your_access_key
+      - MINIO_SECRET_KEY=your_secret_key
+      - CLICKHOUSE_HOST=clickhouse
+      - CLICKHOUSE_NATIVE_PORT=9000
+      - AIRFLOW_URL=http://airflow-webserver:8080
+    depends_on:
+      - minio
+      - clickhouse
+      - airflow-webserver
+
+  telemetry-dashboard:
+    build: ./telemetry
+    container_name: telemetry-dashboard
+    command: streamlit run dashboard.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    environment:
+      - METRICS_URL=http://telemetry-api:5000/metrics
+      - LOGS_DIR=/opt/airflow/logs
+    volumes:
+      - ./logs:/opt/airflow/logs
+    depends_on:
+      - telemetry-api
+
+volumes:
+  minio_data:

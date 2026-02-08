@@ -1,0 +1,7 @@
+apache-airflow==2.7.0
+minio==7.2.0
+clickhouse-driver==0.2.6
+pdf2image==1.16.3
+pytesseract==0.3.10
+requests==2.31.0
+pandas==2.1.3
